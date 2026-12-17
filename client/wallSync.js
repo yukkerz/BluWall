@@ -1,0 +1,130 @@
+const wallSync=(()=>{
+      const el=k=>document.getElementById('sync-'+k), key='bluewall_sync_meta_1', KEYSTORE='bluwall_device_key_v1', ARTSTORE='bluwall_art_sync_v1';
+      let token='',myId='',device='',base=null,choice=null,working=false,timer,applying=false,paused=false,stale=false,artTimer,artRunning=false,artApplying=false,artLast=0,appVersion=null;
+      const allowed=()=>!exportSnapshot && window.isSecureContext && /^https?:$/.test(location.protocol);
+      const capture=()=>JSON.stringify({shelfItems,vinylItems,wishlistItems,stylusStats,room});
+      const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');
+      function state(msg,urgent=false){el('status').textContent=msg;el('summary').textContent=msg;el('summary').style.color=urgent?'#fbbf24':'#7dd3fc';el('alert').hidden=!urgent||el('dialog').open;el('alert').textContent=msg+' ›'}
+      function show(){closeBackupModal();el('dialog').showModal();el('alert').hidden=true;el('login').hidden=!!token||!allowed();el('tools').hidden=!token;if(!allowed())state('Use your BluWall server address (https), not a downloaded file.');}
+      function remember(t,id){token=t;myId=id||'';try{localStorage.setItem(KEYSTORE,JSON.stringify({token:t,id:myId,device}))}catch{}}
+      function forget(){token='';myId='';try{localStorage.removeItem(KEYSTORE)}catch{}}
+      function init(){if(exportSnapshot||location.protocol==='file:'){el('open').hidden=true;return}
+        try{base=JSON.parse(localStorage.getItem(key));device=base?.device||''}catch{}
+        try{const k=JSON.parse(localStorage.getItem(KEYSTORE)||'null');if(k?.token){token=k.token;myId=k.id||'';device=k.device||device}}catch{}
+        el('device').value=device||(innerWidth<700?'Phone':'Computer');
+        el('dialog').onclose=()=>{el('pass').value='';if(choice||stale||paused)el('alert').hidden=false};
+        window.addEventListener('storage',e=>{if(token&&[key,SHELF_STORAGE_KEY,VINYL_STORAGE_KEY,WISHLIST_STORAGE_KEY].includes(e.key)){stale=true;state('Other tab changed data · reload',true)}});
+        window.addEventListener('online',()=>schedule(150));window.addEventListener('offline',()=>{if(token)state('Offline · retry pending',true)});
+        window.addEventListener('focus',()=>schedule(800));setInterval(()=>{if(!document.hidden&&!working&&!choice&&!paused&&token)run()},25000);
+        if(token&&allowed()){el('login').hidden=true;el('tools').hidden=false;state('Connecting…');schedule(1200)}
+        if(allowed()){checkApp();setInterval(checkApp,300000)}
+      }
+      function schedule(delay=1000){if(token&&!applying&&!choice&&!paused&&!stale){clearTimeout(timer);timer=setTimeout(()=>run(),delay)}}
+      function changed(){if(!token||applying||choice||stale)return;state(navigator.onLine?'Local edits · sync pending':'Offline · changes queued',!navigator.onLine);schedule()}
+      async function req(method,path,body,ms=15000){const res=await fetch('/api/'+path,{method,cache:'no-store',redirect:'error',mode:'same-origin',credentials:'omit',signal:AbortSignal.timeout(ms),headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+        if(res.status===401){const had=!!token;forget();disconnect();throw Error(had?'This device was signed out. Sign in again with the passphrase.':'Sign in first.')}
+        if(res.status===429){throw Error('Wait one minute before trying again.')}
+        if(res.status===413){if(path==='collection')paused=true;throw Error('Server size limit reached. Export JSON.')}
+        if(!res.headers.get('content-type')?.includes('application/json')){disconnect();throw Error('BluWall server not found here.')}
+        const data=await res.json();if(res.status===409)return {conflict:data.current};if(!res.ok)throw Error(data?.error||('Server error '+res.status));return data;
+      }
+      const api=(path,body)=>req(body?'PUT':'GET',path,body);
+      function validate(d){if(!d||!Array.isArray(d.shelfItems)||!Array.isArray(d.vinylItems)||!Array.isArray(d.wishlistItems)||!d.stylusStats||!Object.hasOwn(d,'room'))throw Error('Unsupported server data. No changes made.');
+        const w=readWishlist(d.wishlistItems);if(w.length!==d.wishlistItems.length)throw Error('Invalid server wishlist.');
+        return {shelfItems:mergeCatalog(d.shelfItems,MY_PHOTO_SHELVES),vinylItems:mergeCatalog(d.vinylItems,MY_VINYL_RECORDS),wishlistItems:w,stylusStats:readStats(d.stylusStats),room:roomRead(d.room)};
+      }
+      function disconnect(){clearTimeout(timer);clearTimeout(artTimer);choice=null;paused=false;el('login').hidden=false;el('tools').hidden=true;el('choice').hidden=true;el('versions').replaceChildren();state('Local only · sign in to sync')}
+      async function signOut(){if(!confirm('Sign this device out of your BluWall server? Your collection stays on the server and in this browser.'))return;try{if(myId)await req('DELETE','devices/'+myId)}catch{}forget();disconnect()}
+      function decision(remote,reason){choice=remote;el('choice').hidden=false;el('pull').hidden=!remote.version;el('push').textContent=remote.version?'Keep this browser’s copy':'Start server with this collection';el('compare').textContent=remote.version?`Server v${remote.version} • ${remote.device} • ${new Date(remote.updatedAt).toLocaleString()} • ${remote.data.shelfItems.length} items. This browser: ${shelfItems.length} items. Choose which full collection to keep. No automatic merge.`:'Your server is empty. Import your JSON backup before starting if this browser does not have your current collection.';state(reason,true)}
+      async function mark(version,text){const digest=await hash(text);base={version,digest,device};localStorage.setItem(key,JSON.stringify(base));choice=null;el('choice').hidden=true;el('versions').replaceChildren();if(text===capture())state('Synced · v'+version);else changed();artSoon(Date.now()-artLast>60000?300:null)}
+      function apply(data){const next=validate(data);applying=true;try{[shelfItems,vinylItems,wishlistItems,stylusStats,room]=[next.shelfItems,next.vinylItems,next.wishlistItems,next.stylusStats,next.room];localStorage.setItem(roomKey,JSON.stringify(room));if(!saveShelfData())throw Error('Browser save failed. Export JSON.');renderAllShelves();renderTVDisplay();roomApply();}finally{applying=false}}
+      async function upload(text,v,restore){const reply=await api('collection',{label:restore?'Restore v'+restore:'',baseVersion:v,data:JSON.parse(text)});if(reply.conflict)return decision(reply.conflict,'Both devices changed · review');
+        if(reply.version!==v+1)throw Error('Server did not confirm save.');
+        if(restore){if(restoreStart!==capture())return decision(await api('collection'),'Local edits during restore · review');apply(JSON.parse(text));text=capture()}
+        await mark(reply.version,text);
+      }
+      async function pair(){device=el('device').value.trim().replace(/[^a-zA-Z0-9 ._()'-]/g,'').slice(0,34)||'Browser';const passphrase=el('pass').value;el('pass').value='';if(!passphrase)return false;
+        const res=await fetch('/api/pair',{method:'POST',cache:'no-store',redirect:'error',mode:'same-origin',credentials:'omit',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify({passphrase,device})});
+        if(!res.headers.get('content-type')?.includes('application/json'))throw Error('BluWall server not found here.');
+        const d=await res.json();if(res.status===429)throw Error('Wait one minute before trying again.');if(!res.ok||!d.token)throw Error(res.status===401?'Wrong passphrase.':(d.error||'Sign-in failed.'));
+        remember(d.token,d.id);return true}
+      async function devices(){const list=await req('GET','devices');el('versions').replaceChildren();const h=document.createElement('p');h.textContent='Signed-in devices. Remove any you no longer use; it is signed out straight away.';el('versions').append(h);
+        for(const d of list){const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;align-items:center;justify-content:space-between;margin:4px 0';const t=document.createElement('span');t.textContent=`${d.device}${d.current?' (this device)':''} · last seen ${d.lastSeen?new Date(d.lastSeen).toLocaleString():'—'}`;row.append(t);
+          const b=document.createElement('button');b.textContent=d.current?'Sign out':'Remove';b.onclick=async()=>{if(d.current)return signOut();if(!confirm(`Remove "${d.device}"? It will need the passphrase to sign in again.`))return;try{await req('DELETE','devices/'+d.id);row.remove()}catch(e){state(e.message,true)}};row.append(b);el('versions').append(row)}}
+      let restoreStart='';
+      async function work(mode,n){
+        if(mode==='login'){if(!allowed())return;if(!await pair())return;}
+        if(!token||stale||!allowed())return;
+        if(!navigator.onLine){state('Offline · retry pending',true);return}
+        if(recoveryNotes.length){paused=true;state('Repair saved data before syncing. Reload after repair.',true);return}
+        if(mode==='devices')return devices();
+        if(mode==='history'){const list=await api('versions');el('versions').replaceChildren();for(const v of list){const btn=document.createElement('button');btn.id='sync-rev-'+v.version;btn.textContent=`Restore v${v.version} · ${v.device} · ${new Date(v.updatedAt).toLocaleString()}`;btn.onclick=()=>run('restore',v.version);el('versions').append(btn)}return}
+        if(mode==='restore'){if(choice||!base||await hash(capture())!==base.digest){state('Sync pending edits before restoring.',true);return}if(!confirm(`Restore version ${n} on all devices? The current version stays in history.`))return;restoreStart=capture();const entry=await api('versions/'+n);const text=JSON.stringify(validate(entry.data));if(restoreStart!==capture())return changed();return upload(text,base.version,n)}
+        if(mode==='push'&&choice){if(!confirm(choice.version?'Replace the server collection with this browser’s copy? The old version stays in history.':'Upload this collection to your private server?'))return;return upload(capture(),choice.version)}
+        const remote=await api('collection');if(!Number.isSafeInteger(remote.version)||remote.version<0)throw Error('Invalid server response');
+        el('login').hidden=true;el('tools').hidden=false;
+        if(!remote.version)return decision(remote,'First sync · choose initial data');
+        const normalized=JSON.stringify(validate(remote.data));const text=capture();if(text===normalized)return mark(remote.version,text);
+        if(mode==='pull'&&choice){if(remote.version!==choice.version)return decision(remote,'Server changed again · review');if(!confirm('Replace this browser’s collection with the server copy? A local JSON backup will download first.'))return;if(artBusy)throw Error('Finish uploading photos first.');await exportShelfJSON();if(text!==capture())return decision(remote,'Local edits changed · review');apply(remote.data);return mark(remote.version,capture())}
+        if(!base||!Number.isSafeInteger(base.version)||remote.version<base.version)return decision(remote,'Choose a collection');
+        const localClean=await hash(text)===base.digest;if(text!==capture()||stale)return schedule();
+        if(!localClean&&base.version!==remote.version)return decision(remote,'Both devices changed · review');
+        if(!localClean)return upload(text,base.version);
+        if(base.version===remote.version)return decision(remote,'Server data differs · review');
+        if(document.querySelector('dialog[open]:not(#sync-dialog),[id$="-modal"]:not(.hidden)')||artBusy){state('Updated elsewhere · finish editing');return}
+        apply(remote.data);await mark(remote.version,capture());
+      }
+      async function run(mode='auto',n){if(working||stale||(mode==='auto'&&(choice||paused)))return;working=true;el('dialog').querySelectorAll('button').forEach(b=>b.disabled=true);
+        try{await work(mode,n)}catch(err){state(err instanceof TypeError||err.name==='TimeoutError'?'Server unavailable · retry pending':err.message,true)}finally{working=false;el('dialog').querySelectorAll('button').forEach(b=>b.disabled=false)}}
+      // ---- artwork sync: photos live on the server too, so every device sees the same covers ----
+      function artSoon(delay=1500){if(!token||!allowed()||delay===null)return;clearTimeout(artTimer);artTimer=setTimeout(artSync,delay)}
+      function artChanged(){if(!artApplying)artSoon(1500)}
+      async function artSync(){
+        if(artRunning||!token||!allowed()||!navigator.onLine)return;if(artBusy){artSoon(3000);return}
+        artRunning=true;artLast=Date.now();
+        try{
+          await artReady;if(!artDB)return;
+          const idx=await req('GET','art'),items=idx.items||{},gone=idx.deleted||{};
+          let known={};try{known=JSON.parse(localStorage.getItem(ARTSTORE)||'{}')||{}}catch{}
+          const local={...artwork},next={...artwork};let changedLocal=false,up=0,down=0,del=0;
+          const h=async v=>(await hash(v.src)).slice(0,24);
+          for(const [k,v] of Object.entries(local)){
+            const mine=await h(v),srv=items[k];
+            if(srv&&srv.hash===mine){known[k]=mine;continue}
+            if(known[k]!==mine||(!srv&&!gone[k])){await req('PUT','art/'+encodeURIComponent(k),{src:v.src,tint:v.tint},120000);known[k]=mine;up++;continue}
+            if(srv){const a=await req('GET','art/'+encodeURIComponent(k),null,120000);next[k]={src:a.src,tint:a.tint};known[k]=a.hash;changedLocal=true;down++}
+            else if(gone[k]){delete next[k];delete known[k];changedLocal=true;del++}
+          }
+          for(const [k,srv] of Object.entries(items)){
+            if(k in local)continue;
+            if(known[k]&&known[k]===srv.hash){await req('DELETE','art/'+encodeURIComponent(k));delete known[k];del++;continue}
+            const a=await req('GET','art/'+encodeURIComponent(k),null,120000);next[k]={src:a.src,tint:a.tint};known[k]=a.hash;changedLocal=true;down++;
+          }
+          for(const k of Object.keys(known))if(!(k in next)&&!items[k])delete known[k];
+          if(changedLocal){artApplying=true;try{await artWrite(artCheck(next))}finally{artApplying=false}renderAllShelves();renderTVDisplay()}
+          localStorage.setItem(ARTSTORE,JSON.stringify(known));
+          if(up||down||del)showToast(`Photos synced · ${up} up, ${down} down${del?`, ${del} removed`:''}`);
+        }catch(err){if(token)state('Photo sync: '+(err instanceof TypeError||err.name==='TimeoutError'?'server unavailable · retry pending':err.message),true);artSoon(60000)}
+        finally{artRunning=false}
+      }
+      // ---- tell open tabs when the server has a newer app ----
+      async function checkApp(){try{const r=await fetch('/api/health',{cache:'no-store',mode:'same-origin',credentials:'omit',signal:AbortSignal.timeout(5000)});if(!r.ok)return;const h=await r.json();if(!h?.appVersion)return;
+        if(appVersion===null){appVersion=h.appVersion;return}
+        if(h.appVersion!==appVersion&&!document.getElementById('sync-update')){const b=document.createElement('button');b.id='sync-update';b.textContent='New BluWall version ready · Reload';b.style.cssText='position:fixed;left:16px;bottom:16px;z-index:2147483000;padding:10px 14px;border-radius:12px;background:#a5e3ff;color:#091321;font:700 13px Inter,sans-serif;border:0;box-shadow:0 8px 30px #000a;cursor:pointer';b.onclick=()=>location.reload();document.body.append(b)}}catch{}}
+      let probing = false;
+      async function checkServer(){
+        // A static host may return index.html with status 200 for an unknown route.
+        // Keep controls available during an outage once a server has been confirmed.
+        if(!allowed() || probing || !el('open').hidden) return;
+        probing = true;
+        try {
+          const r = await fetch('/api/health', {mode:'same-origin', credentials:'omit',
+            redirect:'error', cache:'no-store', signal:AbortSignal.timeout(4000)});
+          if(!r.ok || !r.headers.get('content-type')?.includes('application/json')) return;
+          const health = await r.json();
+          if(health?.ok === true && health.auth === true) el('open').hidden = false;
+        } catch (_) { /* Offline or static site. Retry next time Backup opens. */ }
+        finally { probing = false; }
+      }
+      return {show,run,changed,init,disconnect,signOut,checkServer,artChanged,artSync,checkApp};
+    })();

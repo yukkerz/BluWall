@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+# the app file never goes to GitHub (deploy_app.py sends it straight to Unraid)
+web/
+local-app/
+*.html
+# never commit personal data
+*Backup*.json
+data/
+# your server's address stays on this PC
+.deploy-target

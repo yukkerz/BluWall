@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>BluWall</Name>
+  <Repository>ghcr.io/yukkerz/bluwall:latest</Repository>
+  <Registry>https://github.com/yukkerz/BluWall/pkgs/container/bluwall</Registry>
+  <Project>https://github.com/yukkerz/BluWall</Project>
+  <Icon>https://raw.githubusercontent.com/yukkerz/BluWall/main/unraid/bluwall-icon.png</Icon>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Shell>sh</Shell>
+  <Overview>BluWall Studio: your movie, book and vinyl wall with private sync. Every change from your PC or phone (collection and photos) saves to the array, with 300 restorable versions. The app file lives on the bluwall-app share and updates never touch your data.</Overview>
+  <Category>MediaApp:Other Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <Config Name="Web port" Target="8080" Default="8094" Mode="tcp" Description="Port for BluWall on your network" Type="Port" Display="always" Required="true">8094</Config>
+  <Config Name="Collection data" Target="/data" Default="/mnt/user/appdata/bluwall" Mode="rw" Description="Your collection, photos, devices and version history. Back this up with appdata. Never shared over the network." Type="Path" Display="always" Required="true">/mnt/user/appdata/bluwall</Config>
+  <Config Name="App folder" Target="/app-web" Default="/mnt/user/bluwall-app" Mode="ro" Description="The bluwall-app share: index.html (BluWall Studio) plus old-versions/. Read-only for the container." Type="Path" Display="always" Required="true">/mnt/user/bluwall-app</Config>
+  <Config Name="Passphrase" Target="BLUWALL_PASSPHRASE" Default="" Mode="" Description="At least 12 characters. Each device enters it once to sign in." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Versions to keep" Target="BLUWALL_KEEP" Default="300" Mode="" Description="How many previous collection saves to keep" Type="Variable" Display="advanced" Required="false">300</Config>
+  <Config Name="Max photo MB" Target="BLUWALL_ART_MAX_MB" Default="40" Mode="" Description="Largest single photo upload" Type="Variable" Display="advanced" Required="false">40</Config>
+</Container>
