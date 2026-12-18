@@ -67,7 +67,7 @@ Backup option: copy `unraid/bluwall-icon.png` to `\\<unraid-ip>\flash\config\plu
 
 Quick check: `http://<unraid-ip>:8094` shows your wall, with the BluWall logo on the browser tab.
 
-## 4. HTTPS with Tailscale (needed for sync and the barcode camera)
+## 4. HTTPS with Tailscale (recommended for sync; required for the barcode camera)
 1. Unraid **Apps** → install **Tailscale** → sign in. Install the Tailscale app on your PC and phone, using the same account.
 2. login.tailscale.com → **DNS** → turn on **MagicDNS** and **HTTPS Certificates**.
 3. Unraid terminal:
@@ -79,6 +79,21 @@ Quick check: `http://<unraid-ip>:8094` shows your wall, with the BluWall logo on
 
    Bookmark that address, **including `:8443`**, on every device. Only your Tailscale devices can open it. On your phone,
    **Share → Add to Home Screen** gives you the BluWall logo as an app icon.
+
+### Optional: Home Network Mode
+
+On an existing Unraid container, update the image, then edit **BluWall** and add
+a **Variable** with key `BLUWALL_HOME_NETWORK` and value `1`. Apply and confirm
+`/api/health` reports `homeNetwork: true`. Open the app by its private IPv4
+address (for example `http://<unraid-ip>:8094`) and sign in separately. If your
+collection is already on Unraid, use **Use server copy** unless you deliberately
+want to replace it. Export any older browser-only edits first, or redo them on
+the synced copy. Both addresses use the same data; browser sessions are separate.
+
+This mode defaults to off. HTTP transmits the passphrase and device key without
+encryption, and the browser's camera scanner still needs HTTPS. Don't forward
+the BluWall port or expose it to untrusted networks; use Tailscale HTTPS away
+from home. Remove the variable or set it to `0` to turn the mode off.
 
 ## 5. Moving your collection over (one time)
 1. Open the old file (`Downloads\BluWall\BluWall Studio.html`) → **💾** at the top → **Export JSON**.

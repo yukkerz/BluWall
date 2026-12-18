@@ -54,6 +54,7 @@ KEEP = max(5, int(env('BLUWALL_KEEP', '300')))
 MAX_BYTES = int(float(env('BLUWALL_MAX_MB', '64')) * 1048576)
 ART_MAX = int(float(env('BLUWALL_ART_MAX_MB', '40')) * 1048576)
 SERVER_VERSION = env('BLUWALL_SERVER_VERSION', 'dev')
+HOME_NETWORK = env('BLUWALL_HOME_NETWORK', '0') == '1'
 ICONS = {'/favicon.ico': 'icon-256.png', '/icon.png': 'icon-512.png', '/apple-touch-icon.png': 'icon-256.png'}
 TRASH_KEEP = 300
 
@@ -252,7 +253,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = self.route()
         if path == '/api/health':
-            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'publicUrl': public_url()})
+            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'publicUrl': public_url(), 'homeNetwork': HOME_NETWORK})
         if path.startswith('/api/'):
             dev = self.auth()
             if not dev:

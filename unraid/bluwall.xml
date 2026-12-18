@@ -17,4 +17,5 @@
   <Config Name="Passphrase" Target="BLUWALL_PASSPHRASE" Default="" Mode="" Description="At least 12 characters. Each device enters it once to sign in." Type="Variable" Display="always" Required="true" Mask="true"></Config>
   <Config Name="Versions to keep" Target="BLUWALL_KEEP" Default="300" Mode="" Description="How many previous collection saves to keep" Type="Variable" Display="advanced" Required="false">300</Config>
   <Config Name="Max photo MB" Target="BLUWALL_ART_MAX_MB" Default="40" Mode="" Description="Largest single photo upload" Type="Variable" Display="advanced" Required="false">40</Config>
+  <Config Name="Home network mode" Target="BLUWALL_HOME_NETWORK" Default="0" Mode="" Description="Set to 1 to allow browser sync over plain HTTP on a private IPv4 address. Credentials are unencrypted on HTTP. Do not expose the port to the internet." Type="Variable" Display="advanced" Required="false">0</Config>
 </Container>

@@ -37,6 +37,7 @@ def coll(title):
 
 
 class Server(unittest.TestCase):
+    home_network = '0'
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -45,6 +46,7 @@ class Server(unittest.TestCase):
         cls.data = Path(cls.tmp.name, 'data')
         env = dict(os.environ, BLUWALL_PASSPHRASE=PASS, BLUWALL_DATA=str(cls.data), BLUWALL_WEB=str(web),
                    BLUWALL_PORT=str(PORT), BLUWALL_KEEP='5', BLUWALL_MAX_MB='0.01', BLUWALL_ART_MAX_MB='0.01', BLUWALL_SERVER_VERSION='srv-test')
+        env['BLUWALL_HOME_NETWORK'] = cls.home_network
         cls.proc = subprocess.Popen([sys.executable, str(HERE.parent / 'server.py')], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for _ in range(60):
             try:
@@ -70,6 +72,7 @@ class Server(unittest.TestCase):
     def test_02_health_and_app_version(self):
         s, b, _ = call('GET', '/api/health')
         self.assertEqual((s, b['ok'], b['auth'], b['server']), (200, True, True, 'srv-test'))
+        self.assertIs(b.get('homeNetwork'), self.home_network == '1')
         before = b['appVersion']
         time.sleep(1.1)
         (self.web / 'index.html').write_text('<!doctype html><title>BluWall Studio v2</title>', encoding='utf-8')
