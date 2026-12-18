@@ -108,6 +108,15 @@ class Deploy(unittest.TestCase):
         self.run_deploy('--lean', '--app', str(app))
         self.assertEqual(f.read_bytes(), good)
 
+    def test_assets_only_leaves_live_page_alone(self):
+        self.publish('FULL0')
+        app = self.root / 'lean-s.html'
+        app.write_text('<!doctype html><html><title>BluWall Studio</title><body>version S'
+                       '<script type="application/octet-stream" id="hd-still-s1-1" data-name="X">data:image/webp;base64,AAAA</script></body></html>', encoding='utf-8')
+        self.run_deploy('--lean', '--assets-only', '--app', str(app))
+        self.assertEqual(self.live(), 'FULL0')
+        self.assertEqual(len(list((self.share / 'assets').glob('*.txt.gz'))), 1)
+
     def test_live_file_never_missing(self):
         self.publish('A')
         big = self.root / 'big.html'

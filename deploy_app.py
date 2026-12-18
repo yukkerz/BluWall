@@ -68,10 +68,11 @@ def versions(share: Path):
     return sorted((share / 'old-versions').glob('index-*.html'))
 
 
-def publish_lean(app: Path, share: Path):
-    """Split the full app into a small page + asset files, copy only the assets the share does not have yet, then
-    publish the small page through the same checked, atomic swap. Older small pages keep working because asset
-    names carry a hash of their content and are never removed here."""
+def stage_assets(app: Path, share: Path):
+    """Split the full app into a small page + asset files and copy only the assets the share does not have yet
+    (contents compared, not sizes). Returns the small page text. Nothing live changes: the current index.html is not
+    touched, and older small pages keep working because asset names carry a hash of their content and are never
+    removed here."""
     import lean_build
     if not app.exists():
         raise SystemExit(f'App not found: {app}')
@@ -99,6 +100,11 @@ def publish_lean(app: Path, share: Path):
         new += 1
     print(f'Artwork files: {len(assets)} needed, {new} copied, {len(assets) - new} already on the server (contents verified).')
     print('Rollback order: if you ever roll back the server container too, run  python deploy_app.py --rollback  to bring back the full page FIRST.')
+    return lean
+
+
+def publish_lean(app: Path, share: Path):
+    lean = stage_assets(app, share)
     with tempfile.TemporaryDirectory() as d:
         page = Path(d) / 'BluWall Studio.html'
         page.write_text(lean, encoding='utf-8', newline='')
@@ -169,6 +175,7 @@ def main():
     ap.add_argument('--share', default=os.environ.get('BLUWALL_SHARE') or local_target())
     ap.add_argument('--app', default=os.environ.get('BLUWALL_APP', str(DEFAULT_APP)))
     ap.add_argument('--lean', action='store_true', help='publish the small hosted page and its artwork files')
+    ap.add_argument('--assets-only', action='store_true', help='with --lean: copy the artwork files but do not change the live page')
     ap.add_argument('--rollback', action='store_true')
     ap.add_argument('--list', action='store_true')
     a = ap.parse_args()
@@ -184,6 +191,9 @@ def main():
         return
     if a.rollback:
         rollback(share)
+    elif a.lean and a.assets_only:
+        stage_assets(Path(a.app), share)
+        print('Artwork files staged. The live page was not changed.')
     elif a.lean:
         publish_lean(Path(a.app), share)
     else:
