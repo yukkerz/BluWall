@@ -72,10 +72,12 @@ Quick check: `http://<unraid-ip>:8094` shows your wall, with the BluWall logo on
 2. login.tailscale.com → **DNS** → turn on **MagicDNS** and **HTTPS Certificates**.
 3. Unraid terminal:
 
-       tailscale serve --bg 8094
-       tailscale serve status        # prints e.g. https://tower.tail1234.ts.net
+       tailscale serve --bg --https=8443 http://127.0.0.1:8094
+       tailscale serve status        # prints e.g. https://tower.tail1234.ts.net:8443
 
-   Bookmark that address everywhere. Only your Tailscale devices can open it. On your phone,
+   Use port **8443**: Unraid's own web server already holds 443 for itself, so a Serve on 443 never answers.
+
+   Bookmark that address, **including `:8443`**, on every device. Only your Tailscale devices can open it. On your phone,
    **Share → Add to Home Screen** gives you the BluWall logo as an app icon.
 
 ## 5. Moving your collection over (one time)
