@@ -100,6 +100,14 @@ def stage_assets(app: Path, share: Path):
         new += 1
     print(f'Artwork files: {len(assets)} needed, {new} copied, {len(assets) - new} already on the server (contents verified).')
     print('Rollback order: if you ever roll back the server container too, run  python deploy_app.py --rollback  to bring back the full page FIRST.')
+    here = Path(__file__).resolve().parent / 'tools'
+    for name in ('sw.js', 'manifest.webmanifest'):
+        src = here / name
+        if src.exists() and (not (share / name).exists() or (share / name).read_bytes() != src.read_bytes()):
+            tmp = share / f'.incoming-{name}'
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, share / name)
+            print(f'Offline helper {name} updated on the share.')
     return lean
 
 

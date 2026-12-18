@@ -97,6 +97,17 @@ class Server(unittest.TestCase):
             self.assertEqual(call('GET', bad)[0], 404, bad)
         self.assertTrue(call('GET', '/api/health')[1].get('assets'))
 
+    def test_02d_offline_helper_files(self):
+        self.assertEqual(call('GET', '/sw.js')[0], 404)  # nothing deployed yet
+        (self.web / 'sw.js').write_text('// sw', encoding='utf-8'); (self.web / 'manifest.webmanifest').write_text('{}', encoding='utf-8')
+        s, b, h = call('GET', '/sw.js')
+        self.assertEqual(s, 200); self.assertIn('javascript', h.get('Content-Type')); self.assertEqual(h.get('Service-Worker-Allowed'), '/'); self.assertEqual(h.get('Cache-Control'), 'no-cache')
+        s, b, h = call('GET', '/manifest.webmanifest')
+        self.assertEqual(s, 200); self.assertIn('manifest', h.get('Content-Type'))
+        self.assertEqual(call('GET', '/sw.js/../server.py')[0], 404)
+        self.assertEqual(call('GET', '/other.js')[0], 404)
+        self.assertTrue(call('GET', '/api/health')[1].get('offline'))
+
     def test_02b_icons(self):
         for path in ('/favicon.ico', '/icon.png', '/apple-touch-icon.png'):
             s, b, h = call('GET', path)

@@ -57,6 +57,7 @@ ART_MAX = int(float(env('BLUWALL_ART_MAX_MB', '40')) * 1048576)
 SERVER_VERSION = env('BLUWALL_SERVER_VERSION', 'dev')
 HOME_NETWORK = env('BLUWALL_HOME_NETWORK', '0') == '1'
 ASSET_RE = re.compile(r'/assets/([A-Za-z0-9_.-]{1,120})\.txt')  # the app's lazy picture files; nothing else is served from here
+PWA_FILES = {'/sw.js': ('sw.js', 'text/javascript; charset=utf-8'), '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json')}  # tiny files that sit beside index.html on the app share
 ICONS = {'/favicon.ico': 'icon-256.png', '/icon.png': 'icon-512.png', '/apple-touch-icon.png': 'icon-256.png'}
 TRASH_KEEP = 300
 
@@ -255,7 +256,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = self.route()
         if path == '/api/health':
-            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'assets': True, 'publicUrl': public_url(), 'homeNetwork': HOME_NETWORK})
+            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'assets': True, 'offline': True, 'publicUrl': public_url(), 'homeNetwork': HOME_NETWORK})
         if path.startswith('/api/'):
             dev = self.auth()
             if not dev:
@@ -299,6 +300,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
             return self.send_json(404, {'error': 'not found'})
+        if path in PWA_FILES:
+            return self.send_pwa(path)
         am = ASSET_RE.fullmatch(path)
         if am:
             return self.send_asset(am.group(1))
@@ -319,6 +322,21 @@ class Handler(SimpleHTTPRequestHandler):
         elif path != '/index.html':
             return self.send_json(404, {'error': 'not found'})  # only the app itself is public
         return super().do_GET()
+
+    def send_pwa(self, path):
+        name, ctype = PWA_FILES[path]
+        f = WEB / name
+        if not f.is_file():
+            return self.send_json(404, {'error': 'not found'})
+        raw = f.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Cache-Control', 'no-cache')
+        if path == '/sw.js':
+            self.send_header('Service-Worker-Allowed', '/')
+        self.end_headers()
+        self.wfile.write(raw)
 
     def send_asset(self, name):
         f = (WEB / 'assets' / (name + '.txt.gz'))
