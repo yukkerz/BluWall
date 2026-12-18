@@ -77,7 +77,8 @@ def publish_lean(app: Path, share: Path):
         raise SystemExit(f'App not found: {app}')
     if not share.exists():
         raise SystemExit(f'Cannot reach {share}. Is the Unraid share up, and can this PC open it in File Explorer?')
-    full = app.read_text(encoding='utf-8', newline='')
+    with open(app, encoding='utf-8', newline='') as fh:
+        full = fh.read()
     lean, assets = lean_build.split(full)
     if lean_build.join(lean, assets) != full:
         raise SystemExit('Round trip failed: the small page does not rebuild into the full app, so nothing was sent.')

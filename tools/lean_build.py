@@ -60,7 +60,8 @@ def main():
         a = a[1:]
     if not a:
         raise SystemExit(__doc__)
-    full = Path(a[0]).read_text(encoding='utf-8', newline='')
+    with open(a[0], encoding='utf-8', newline='') as fh:
+        full = fh.read()
     lean, assets = split(full)
     if join(lean, assets) != full:
         raise SystemExit('Round trip failed: rebuilding the full page from the lean page does not match. Nothing written.')
