@@ -2,6 +2,7 @@
 """Send the current BluWall Studio to your Unraid server (Option B: the app never goes to GitHub).
 
   python deploy_app.py                 publish Downloads\\BluWall\\BluWall Studio.html
+  python deploy_app.py --lean          publish the small hosted page + its artwork files (needs a server that serves /assets)
   python deploy_app.py --rollback      put the previous version back
   python deploy_app.py --list          show the versions kept on the server
 
@@ -21,8 +22,11 @@ import hashlib
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'tools'))
 
 DEFAULT_APP = Path.home() / 'Downloads' / 'BluWall' / 'BluWall Studio.html'
 KEEP = 10
@@ -62,6 +66,42 @@ def swap(tmp: Path, live: Path):
 def versions(share: Path):
     """Rollback stack, oldest first. Only versions that were live before a publish; never rejected ones."""
     return sorted((share / 'old-versions').glob('index-*.html'))
+
+
+def publish_lean(app: Path, share: Path):
+    """Split the full app into a small page + asset files, copy only the assets the share does not have yet, then
+    publish the small page through the same checked, atomic swap. Older small pages keep working because asset
+    names carry a hash of their content and are never removed here."""
+    import lean_build
+    if not app.exists():
+        raise SystemExit(f'App not found: {app}')
+    if not share.exists():
+        raise SystemExit(f'Cannot reach {share}. Is the Unraid share up, and can this PC open it in File Explorer?')
+    full = app.read_text(encoding='utf-8', newline='')
+    lean, assets = lean_build.split(full)
+    if lean_build.join(lean, assets) != full:
+        raise SystemExit('Round trip failed: the small page does not rebuild into the full app, so nothing was sent.')
+    dest = share / 'assets'
+    dest.mkdir(exist_ok=True)
+    new = 0
+    for name, body in assets.items():
+        blob = lean_build.gz(body)
+        f = dest / f'{name}.txt.gz'
+        if f.exists() and f.read_bytes() == blob:  # compare the contents, not just the size
+            continue
+        tmp = dest / f'.incoming-{name}'
+        tmp.write_bytes(blob)
+        if tmp.read_bytes() != blob:
+            tmp.unlink(missing_ok=True)
+            raise SystemExit(f'Checksum mismatch copying {name}, so nothing was published.')
+        os.replace(tmp, f)
+        new += 1
+    print(f'Artwork files: {len(assets)} needed, {new} copied, {len(assets) - new} already on the server (contents verified).')
+    print('Rollback order: if you ever roll back the server container too, run  python deploy_app.py --rollback  to bring back the full page FIRST.')
+    with tempfile.TemporaryDirectory() as d:
+        page = Path(d) / 'BluWall Studio.html'
+        page.write_text(lean, encoding='utf-8', newline='')
+        publish(page, share)
 
 
 def publish(app: Path, share: Path):
@@ -127,6 +167,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--share', default=os.environ.get('BLUWALL_SHARE') or local_target())
     ap.add_argument('--app', default=os.environ.get('BLUWALL_APP', str(DEFAULT_APP)))
+    ap.add_argument('--lean', action='store_true', help='publish the small hosted page and its artwork files')
     ap.add_argument('--rollback', action='store_true')
     ap.add_argument('--list', action='store_true')
     a = ap.parse_args()
@@ -140,7 +181,12 @@ def main():
         for p in reversed(versions(share)):
             print('kept :', p.name, f'{p.stat().st_size / 1048576:.1f} MB')
         return
-    rollback(share) if a.rollback else publish(Path(a.app), share)
+    if a.rollback:
+        rollback(share)
+    elif a.lean:
+        publish_lean(Path(a.app), share)
+    else:
+        publish(Path(a.app), share)
 
 
 if __name__ == '__main__':

@@ -31,6 +31,7 @@ API (JSON). Everything except GET /, /api/health and POST /api/pair needs  Autho
   DELETE /api/art/<key>              removes it everywhere (old file kept in art/.trash)
 Artwork keys look like  s1-12:front  (slot = front|spine|back|open|disc).
 """
+import gzip
 import hashlib
 import hmac
 import json
@@ -55,6 +56,7 @@ MAX_BYTES = int(float(env('BLUWALL_MAX_MB', '64')) * 1048576)
 ART_MAX = int(float(env('BLUWALL_ART_MAX_MB', '40')) * 1048576)
 SERVER_VERSION = env('BLUWALL_SERVER_VERSION', 'dev')
 HOME_NETWORK = env('BLUWALL_HOME_NETWORK', '0') == '1'
+ASSET_RE = re.compile(r'/assets/([A-Za-z0-9_.-]{1,120})\.txt')  # the app's lazy picture files; nothing else is served from here
 ICONS = {'/favicon.ico': 'icon-256.png', '/icon.png': 'icon-512.png', '/apple-touch-icon.png': 'icon-256.png'}
 TRASH_KEEP = 300
 
@@ -253,7 +255,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = self.route()
         if path == '/api/health':
-            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'publicUrl': public_url(), 'homeNetwork': HOME_NETWORK})
+            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'assets': True, 'publicUrl': public_url(), 'homeNetwork': HOME_NETWORK})
         if path.startswith('/api/'):
             dev = self.auth()
             if not dev:
@@ -297,6 +299,9 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(raw)
                 return
             return self.send_json(404, {'error': 'not found'})
+        am = ASSET_RE.fullmatch(path)
+        if am:
+            return self.send_asset(am.group(1))
         if path in ICONS:
             f = STATIC / ICONS[path]
             if not f.exists():
@@ -314,6 +319,23 @@ class Handler(SimpleHTTPRequestHandler):
         elif path != '/index.html':
             return self.send_json(404, {'error': 'not found'})  # only the app itself is public
         return super().do_GET()
+
+    def send_asset(self, name):
+        f = (WEB / 'assets' / (name + '.txt.gz'))
+        if f.parent != (WEB / 'assets') or not f.is_file():
+            return self.send_json(404, {'error': 'not found'})
+        raw = f.read_bytes()
+        gz = 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+        body = raw if gz else gzip.decompress(raw)
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        if gz:
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Vary', 'Accept-Encoding')
+        self.send_header('Cache-Control', 'public, max-age=31536000, immutable')  # the name carries a hash of the content
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_HEAD(self):
         if self.route().startswith('/api/'):

@@ -78,6 +78,25 @@ class Server(unittest.TestCase):
         (self.web / 'index.html').write_text('<!doctype html><title>BluWall Studio v2</title>', encoding='utf-8')
         self.assertNotEqual(call('GET', '/api/health')[1]['appVersion'], before)  # open tabs will offer a reload
 
+    def test_02c_assets(self):
+        import gzip
+        a = self.web / 'assets'; a.mkdir(exist_ok=True)
+        (a / 'hd-still-s1-1.abc123.txt.gz').write_bytes(gzip.compress(b'data:image/webp;base64,AAAA', 9, mtime=0))
+        # a gzip-capable client gets the compressed file as is; a plain client gets the decoded text
+        req = urllib.request.Request(f'http://127.0.0.1:{PORT}/assets/hd-still-s1-1.abc123.txt', headers={'Accept-Encoding': 'gzip'})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.headers.get('Content-Encoding'), 'gzip')
+            self.assertIn('immutable', r.headers.get('Cache-Control'))
+            self.assertEqual(gzip.decompress(r.read()), b'data:image/webp;base64,AAAA')
+        req = urllib.request.Request(f'http://127.0.0.1:{PORT}/assets/hd-still-s1-1.abc123.txt', headers={'Accept-Encoding': 'identity'})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertIsNone(r.headers.get('Content-Encoding'))
+            self.assertEqual(r.read(), b'data:image/webp;base64,AAAA')
+        # only the strict name pattern is served; missing, traversal and other files are 404
+        for bad in ('/assets/missing.txt', '/assets/..%2Findex.txt', '/assets/a/b.txt', '/assets/hd-still-s1-1.abc123.txt.gz', '/assets/', '/assets/x.html'):
+            self.assertEqual(call('GET', bad)[0], 404, bad)
+        self.assertTrue(call('GET', '/api/health')[1].get('assets'))
+
     def test_02b_icons(self):
         for path in ('/favicon.ico', '/icon.png', '/apple-touch-icon.png'):
             s, b, h = call('GET', path)

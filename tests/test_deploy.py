@@ -68,6 +68,46 @@ class Deploy(unittest.TestCase):
             self.publish(f'v{i}')
         self.assertEqual(len(list((self.share / 'old-versions').glob('index-*.html'))), 10)
 
+    def test_lean_publish_and_rollback(self):
+        import gzip
+        def lean_app(tag, art):
+            p = self.root / f'lean-{tag}.html'
+            p.write_text('<!doctype html><html><title>BluWall Studio</title><body>version %s'
+                         '<script type="application/octet-stream" id="hd-still-s1-1" data-name="X">%s</script>'
+                         '<script id="sb-db" type="application/json">{"rows":[1]}</script>'
+                         '<script id="code">var a=1;</script></body></html>' % (tag, art), encoding='utf-8')
+            return p
+        self.publish('FULL0')
+        self.run_deploy('--lean', '--app', str(lean_app('L1', 'data:image/webp;base64,AAAA')))
+        idx = (self.share / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('data-lazy="hd-still-s1-1.', idx); self.assertNotIn('AAAA', idx)
+        files = sorted((self.share / 'assets').glob('*.txt.gz'))
+        self.assertEqual(len(files), 2)
+        self.assertEqual({gzip.decompress(f.read_bytes()).decode() for f in files}, {'data:image/webp;base64,AAAA', '{"rows":[1]}'})
+        # unchanged assets are not copied again; a changed picture adds one new file and keeps the old one
+        self.run_deploy('--lean', '--app', str(lean_app('L2', 'data:image/webp;base64,BBBB')))
+        self.assertEqual(len(list((self.share / 'assets').glob('*.txt.gz'))), 3)
+        self.run_deploy('--rollback')  # back to L1: its picture file is still there
+        self.assertIn('version L1', (self.share / 'index.html').read_text(encoding='utf-8'))
+        name = __import__('re').search(r'data-lazy="([^"]+)"', (self.share / 'index.html').read_text(encoding='utf-8')).group(1)
+        self.assertTrue((self.share / 'assets' / f'{name}.txt.gz').exists())
+
+    def test_lean_replaces_same_size_wrong_content(self):
+        import gzip, re
+        self.publish('FULL0')
+        app = self.root / 'lean-x.html'
+        app.write_text('<!doctype html><html><title>BluWall Studio</title><body>version X'
+                       '<script type="application/octet-stream" id="hd-still-s1-1" data-name="X">data:image/webp;base64,AAAA</script></body></html>', encoding='utf-8')
+        self.run_deploy('--lean', '--app', str(app))
+        idx = (self.share / 'index.html').read_text(encoding='utf-8')
+        name = re.search(r'data-lazy="([^"]+)"', idx).group(1)
+        f = self.share / 'assets' / f'{name}.txt.gz'
+        good = f.read_bytes()
+        f.write_bytes(b'x' * len(good))  # same size, wrong content (a damaged or stale file)
+        app.write_text(app.read_text(encoding='utf-8') + ' ', encoding='utf-8')  # new page so the publish is not skipped
+        self.run_deploy('--lean', '--app', str(app))
+        self.assertEqual(f.read_bytes(), good)
+
     def test_live_file_never_missing(self):
         self.publish('A')
         big = self.root / 'big.html'
