@@ -130,6 +130,13 @@ class Server(unittest.TestCase):
         self.assertEqual(call('GET', '/api/collection', token=self.phone['token'])[0], 401)
         self.assertEqual(call('GET', '/api/collection', token=self.pc)[0], 200)
 
+    def test_07b_public_url(self):
+        self.assertEqual(call('GET', '/api/health')[1]['publicUrl'], '')
+        self.assertEqual(call('PUT', '/api/public-url', {'url': 'https://box.tail1.ts.net:8443'})[0], 401)
+        self.assertEqual(call('PUT', '/api/public-url', {'url': 'http://evil.example'}, token=self.pc)[0], 400)
+        self.assertEqual(call('PUT', '/api/public-url', {'url': 'https://box.tail1.ts.net:8443/'}, token=self.pc)[0], 200)
+        self.assertEqual(call('GET', '/api/health')[1]['publicUrl'], 'https://box.tail1.ts.net:8443')
+
     def test_08_data_on_disk(self):
         self.assertTrue((self.data / 'collection.json').exists())
         devs = json.loads((self.data / 'devices.json').read_text())

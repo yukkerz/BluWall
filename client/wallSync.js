@@ -1,13 +1,34 @@
 const wallSync=(()=>{
       const el=k=>document.getElementById('sync-'+k), key='bluewall_sync_meta_1', KEYSTORE='bluwall_device_key_v1', ARTSTORE='bluwall_art_sync_v1';
-      let token='',myId='',device='',base=null,choice=null,working=false,timer,applying=false,paused=false,stale=false,artTimer,artRunning=false,artApplying=false,artLast=0,appVersion=null;
+      let token='',myId='',device='',base=null,choice=null,working=false,timer,applying=false,paused=false,stale=false,artTimer,artRunning=false,artApplying=false,artLast=0,appVersion=null,syncKind='local',artKind='ok',urlSent=false;
       const allowed=()=>!exportSnapshot && window.isSecureContext && /^https?:$/.test(location.protocol);
       const capture=()=>JSON.stringify({shelfItems,vinylItems,wishlistItems,stylusStats,room});
       const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');
-      function state(msg,urgent=false){el('status').textContent=msg;el('summary').textContent=msg;el('summary').style.color=urgent?'#fbbf24':'#7dd3fc';el('alert').hidden=!urgent||el('dialog').open;el('alert').textContent=msg+' ›'}
+      function state(msg,urgent=false){el('status').textContent=msg;el('summary').textContent=msg;el('summary').style.color=urgent?'#fbbf24':'#7dd3fc';el('alert').hidden=!urgent||el('dialog').open;el('alert').textContent=msg+' ›';
+        syncKind=msg.startsWith('Synced')?'ok':urgent?'fail':/pending|Connecting|queued|finish editing/i.test(msg)?'busy':msg.startsWith('Local only')?'local':syncKind;badge();if(syncKind==='ok')sendUrl()}
+      // ---- always-visible save status next to the Backup button ----
+      const LOOK={ok:['#22c55e','Saved to Unraid','Everything, photos included, is saved on your server.'],busy:['#38bdf8','Syncing…','Sending your latest changes to the server.'],
+        local:['#f59e0b','Saved locally only','Changes are only in this browser. Use your https BluWall address and sign in under Backup → Unraid sync.'],
+        fail:['#ef4444','Not synced: tap to fix','Changes are waiting to reach the server. Tap for details.']};
+      function badge(){if(location.protocol==='file:'||exportSnapshot)return;let b=document.getElementById('sync-badge');
+        if(!b){const anchor=document.getElementById('header-backup-btn');if(!anchor)return;b=document.createElement('button');b.id='sync-badge';b.type='button';
+          b.style.cssText='display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:12px;border:1px solid #ffffff26;background:#ffffff12;color:#e2e8f0;font:600 11px Inter,sans-serif;white-space:nowrap;flex-shrink:0;cursor:pointer';
+          b.innerHTML='<i style="width:9px;height:9px;border-radius:50%;display:inline-block"></i><span></span>';b.onclick=()=>allowed()?show():openBackupModal();anchor.after(b)}
+        const k=!allowed()||!token?'local':syncKind==='fail'||artKind==='fail'?'fail':syncKind==='busy'||artKind==='busy'?'busy':syncKind==='ok'?'ok':'busy';
+        const [c,t,tip]=LOOK[k];b.dataset.state=k;b.title=tip;b.setAttribute('aria-label','Save status: '+t);b.querySelector('i').style.cssText=`width:9px;height:9px;border-radius:50%;display:inline-block;background:${c};box-shadow:0 0 8px ${c}`;b.querySelector('span').textContent=t;b.style.borderColor=c+'66'}
+      async function sendUrl(){if(urlSent||!token||location.protocol!=='https:')return;urlSent=true;try{await req('PUT','public-url',{url:location.origin})}catch{}}
+      // ---- plain-http address: edits there never reach the server, so say so ----
+      async function httpBanner(){if(location.protocol!=='http:'||/^(localhost|127\.|\[::1\])/.test(location.hostname)||sessionStorage.getItem('bw-http-ok'))return;
+        let h;try{h=await (await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(4000)})).json()}catch{return}if(h?.app!=='bluwall')return;
+        const bar=document.createElement('div');bar.id='sync-http-banner';bar.setAttribute('role','alert');
+        bar.style.cssText='position:sticky;top:0;z-index:2147482500;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:10px 14px;background:#78350f;color:#fef3c7;font:600 13px Inter,sans-serif;border-bottom:2px solid #f59e0b';
+        const btn=(t,f,hot)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;b.style.cssText=`padding:6px 12px;border-radius:10px;border:1px solid #fbbf24;background:${hot?'#fbbf24':'transparent'};color:${hot?'#1c1917':'#fef3c7'};font:700 12px Inter,sans-serif;cursor:pointer`;return b};
+        const msg=document.createElement('span');msg.textContent="⚠️ You're on the local-only address. Changes here don't reach your server.";bar.append(msg,btn('Export these edits',()=>exportShelfJSON()));
+        if(h.publicUrl&&/^https:\/\//.test(h.publicUrl))bar.append(btn('Go to my synced BluWall →',()=>location.href=h.publicUrl,true));else{const s2=document.createElement('span');s2.textContent='Open your https Tailscale address instead.';s2.style.fontWeight='500';bar.append(s2)}
+        bar.append(btn('✕',()=>{sessionStorage.setItem('bw-http-ok','1');bar.remove()}));document.body.prepend(bar)}
       function show(){closeBackupModal();el('dialog').showModal();el('alert').hidden=true;el('login').hidden=!!token||!allowed();el('tools').hidden=!token;if(!allowed())state('Use your BluWall server address (https), not a downloaded file.');}
       function remember(t,id){token=t;myId=id||'';try{localStorage.setItem(KEYSTORE,JSON.stringify({token:t,id:myId,device}))}catch{}}
-      function forget(){token='';myId='';try{localStorage.removeItem(KEYSTORE)}catch{}}
+      function forget(){token='';myId='';urlSent=false;try{localStorage.removeItem(KEYSTORE)}catch{}badge()}
       function init(){if(exportSnapshot||location.protocol==='file:'){el('open').hidden=true;return}
         try{base=JSON.parse(localStorage.getItem(key));device=base?.device||''}catch{}
         try{const k=JSON.parse(localStorage.getItem(KEYSTORE)||'null');if(k?.token){token=k.token;myId=k.id||'';device=k.device||device}}catch{}
@@ -17,6 +38,7 @@ const wallSync=(()=>{
         window.addEventListener('online',()=>schedule(150));window.addEventListener('offline',()=>{if(token)state('Offline · retry pending',true)});
         window.addEventListener('focus',()=>schedule(800));setInterval(()=>{if(!document.hidden&&!working&&!choice&&!paused&&token)run()},25000);
         if(token&&allowed()){el('login').hidden=true;el('tools').hidden=false;state('Connecting…');schedule(1200)}
+        badge();httpBanner();
         if(allowed()){checkApp();setInterval(checkApp,300000)}
       }
       function schedule(delay=1000){if(token&&!applying&&!choice&&!paused&&!stale){clearTimeout(timer);timer=setTimeout(()=>run(),delay)}}
@@ -78,10 +100,10 @@ const wallSync=(()=>{
         try{await work(mode,n)}catch(err){state(err instanceof TypeError||err.name==='TimeoutError'?'Server unavailable · retry pending':err.message,true)}finally{working=false;el('dialog').querySelectorAll('button').forEach(b=>b.disabled=false)}}
       // ---- artwork sync: photos live on the server too, so every device sees the same covers ----
       function artSoon(delay=1500){if(!token||!allowed()||delay===null)return;clearTimeout(artTimer);artTimer=setTimeout(artSync,delay)}
-      function artChanged(){if(!artApplying)artSoon(1500)}
+      function artChanged(){if(!artApplying&&token&&allowed()){artKind='busy';badge();artSoon(1500)}}
       async function artSync(){
         if(artRunning||!token||!allowed()||!navigator.onLine)return;if(artBusy){artSoon(3000);return}
-        artRunning=true;artLast=Date.now();
+        artRunning=true;artLast=Date.now();let worked=false;
         try{
           await artReady;if(!artDB)return;
           const idx=await req('GET','art'),items=idx.items||{},gone=idx.deleted||{};
@@ -91,20 +113,21 @@ const wallSync=(()=>{
           for(const [k,v] of Object.entries(local)){
             const mine=await h(v),srv=items[k];
             if(srv&&srv.hash===mine){known[k]=mine;continue}
-            if(known[k]!==mine||(!srv&&!gone[k])){await req('PUT','art/'+encodeURIComponent(k),{src:v.src,tint:v.tint},120000);known[k]=mine;up++;continue}
-            if(srv){const a=await req('GET','art/'+encodeURIComponent(k),null,120000);next[k]={src:a.src,tint:a.tint};known[k]=a.hash;changedLocal=true;down++}
+            if(known[k]!==mine||(!srv&&!gone[k])){if(!worked){worked=true;artKind='busy';badge()}await req('PUT','art/'+encodeURIComponent(k),{src:v.src,tint:v.tint},120000);known[k]=mine;up++;continue}
+            if(srv){if(!worked){worked=true;artKind='busy';badge()}const a=await req('GET','art/'+encodeURIComponent(k),null,120000);next[k]={src:a.src,tint:a.tint};known[k]=a.hash;changedLocal=true;down++}
             else if(gone[k]){delete next[k];delete known[k];changedLocal=true;del++}
           }
           for(const [k,srv] of Object.entries(items)){
             if(k in local)continue;
             if(known[k]&&known[k]===srv.hash){await req('DELETE','art/'+encodeURIComponent(k));delete known[k];del++;continue}
-            const a=await req('GET','art/'+encodeURIComponent(k),null,120000);next[k]={src:a.src,tint:a.tint};known[k]=a.hash;changedLocal=true;down++;
+            if(!worked){worked=true;artKind='busy';badge()}const a=await req('GET','art/'+encodeURIComponent(k),null,120000);next[k]={src:a.src,tint:a.tint};known[k]=a.hash;changedLocal=true;down++;
           }
           for(const k of Object.keys(known))if(!(k in next)&&!items[k])delete known[k];
           if(changedLocal){artApplying=true;try{await artWrite(artCheck(next))}finally{artApplying=false}renderAllShelves();renderTVDisplay()}
           localStorage.setItem(ARTSTORE,JSON.stringify(known));
+          artKind='ok';badge();
           if(up||down||del)showToast(`Photos synced · ${up} up, ${down} down${del?`, ${del} removed`:''}`);
-        }catch(err){if(token)state('Photo sync: '+(err instanceof TypeError||err.name==='TimeoutError'?'server unavailable · retry pending':err.message),true);artSoon(60000)}
+        }catch(err){artKind='fail';badge();if(token)state('Photo sync: '+(err instanceof TypeError||err.name==='TimeoutError'?'server unavailable · retry pending':err.message),true);artSoon(60000)}
         finally{artRunning=false}
       }
       // ---- tell open tabs when the server has a newer app ----
@@ -126,5 +149,5 @@ const wallSync=(()=>{
         } catch (_) { /* Offline or static site. Retry next time Backup opens. */ }
         finally { probing = false; }
       }
-      return {show,run,changed,init,disconnect,signOut,checkServer,artChanged,artSync,checkApp};
+      return {show,run,changed,init,disconnect,signOut,checkServer,artChanged,artSync,checkApp,badge};
     })();

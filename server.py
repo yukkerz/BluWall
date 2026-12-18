@@ -14,7 +14,8 @@ Stdlib only (no pip). Config via environment:
   (BLUEWALL_TOKEN is accepted as an old name for BLUWALL_PASSPHRASE.)
 
 API (JSON). Everything except GET /, /api/health and POST /api/pair needs  Authorization: Bearer <device key>.
-  GET    /api/health                 {ok, auth, app, appVersion, server}
+  GET    /api/health                 {ok, auth, app, appVersion, server, publicUrl}
+  PUT    /api/public-url  {url}      the https address a signed-in browser is using (so the plain-http page can link to it)
   GET    /favicon.ico, /icon.png, /apple-touch-icon.png   the BluWall logo (browser tab, phone home screen)
   POST   /api/pair     {passphrase, device}  -> {token, id, device}     (pairs this browser; token is shown once)
   GET    /api/devices                [{id, device, created, lastSeen, current}]
@@ -63,6 +64,8 @@ ART = DATA / 'art'
 TRASH = ART / '.trash'
 ART_INDEX = ART / 'index.json'
 DEVICES = DATA / 'devices.json'
+PUBLIC_URL = DATA / 'public-url.txt'
+PUBLIC_RE = re.compile(r'^https://[A-Za-z0-9.-]{1,253}(:\d{1,5})?$')
 DEVICE_RE = re.compile(r'^[\w .:@()\'-]{1,40}$')
 ART_KEY_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}:(front|spine|back|open|disc)$')
 ART_SRC_RE = re.compile(r'^data:image/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$')
@@ -103,6 +106,16 @@ def app_version() -> str:
         return f'{st.st_size:x}-{int(st.st_mtime):x}'
     except OSError:
         return 'missing'
+
+
+def public_url() -> str:
+    u = env('BLUWALL_PUBLIC_URL', '')
+    if not u:
+        try:
+            u = PUBLIC_URL.read_text(encoding='utf-8').strip()
+        except OSError:
+            u = ''
+    return u if PUBLIC_RE.match(u or '') else ''
 
 
 def now_ms() -> int:
@@ -239,7 +252,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = self.route()
         if path == '/api/health':
-            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION})
+            return self.send_json(200, {'ok': True, 'auth': bool(PASSPHRASE), 'app': 'bluwall', 'appVersion': app_version(), 'server': SERVER_VERSION, 'publicUrl': public_url()})
         if path.startswith('/api/'):
             dev = self.auth()
             if not dev:
@@ -347,6 +360,19 @@ class Handler(SimpleHTTPRequestHandler):
     # ---------- PUT ----------
     def do_PUT(self):
         path = self.route()
+        if path == '/api/public-url':
+            if not self.auth():
+                return
+            b = self.body(4096)
+            if b is None:
+                return
+            u = str(b.get('url') or '').rstrip('/')
+            if not PUBLIC_RE.match(u):
+                return self.send_json(400, {'error': 'need an https:// address'})
+            with LOCK:
+                if public_url() != u and not env('BLUWALL_PUBLIC_URL'):
+                    PUBLIC_URL.write_text(u, encoding='utf-8')
+            return self.send_json(200, {'publicUrl': public_url()})
         if path == '/api/collection':
             dev = self.auth()
             if not dev:
