@@ -40,19 +40,22 @@ file, collection, photos and sign-ins stay on your own hardware.
 1. **Shares** → **Add Share** → name `bluwall-app` → **Add Share**.
 2. Open the new share → **SMB Security Settings** → Export: **Yes**, Security: **Private** → give *your* user
    **Read/Write** → Apply. This is the only folder this PC can write to.
-3. On this PC, check that `\\<unraid-ip>\bluwall-app` opens in File Explorer.
+3. On this PC, check that `\\<server-name>\bluwall-app` opens in File Explorer. **Use the same name your other
+   mapped Unraid drives use** (e.g. `\\TOWER\…`). Windows refuses a second connection to the same server under a
+   different address (IP vs name), which looks like a login that never works.
 4. Tell the publish script where the share is. This is a one-line file that stays on this PC and is never committed:
 
-       echo \\<unraid-ip>\bluwall-app> .deploy-target
+       echo \\<server-name>\bluwall-app> .deploy-target
 
 5. Send the app the first time:
 
        python deploy_app.py
 
 ## 3. Add the container
-1. Copy `unraid/bluwall.xml` to the flash drive as
-   `/boot/config/plugins/dockerMan/templates-user/my-BluWall.xml`
-   (via the `flash` share: `\\<unraid-ip>\flash\config\plugins\dockerMan\templates-user\`).
+1. Unraid web UI → `>_` (terminal, top right) → paste this one line:
+
+       wget -O /boot/config/plugins/dockerMan/templates-user/my-BluWall.xml https://raw.githubusercontent.com/yukkerz/BluWall/main/unraid/bluwall.xml
+
 2. **Docker** tab → **Add Container** → Template **BluWall**:
    - **Passphrase**: at least 12 characters. Each device types it once.
    - **Web port** 8094, **Collection data** `/mnt/user/appdata/bluwall`, **App folder** `/mnt/user/bluwall-app`
